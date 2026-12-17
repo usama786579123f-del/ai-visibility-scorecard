@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#16150f">
+<title>Contact — Scorecard</title><meta name="description" content="Questions about Scorecard, billing, privacy or a report."><link rel="stylesheet" href="/styles.css"></head>
+<body>
+<div class="announce mono"><span>Scorecard</span><strong>Pilot: 3 client reports for $10</strong><a href="/#pricing">See pricing →</a></div>
+<header class="top"><a class="brand" href="/">SCORECARD<span class="brand-mark" aria-hidden="true"></span></a>
+<nav aria-label="Main"><a href="/#sample">Sample report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a><a href="/contact.html">Contact</a><a href="/#checker" class="nav-cta">Free checker →</a></nav></header>
+<main class="legal-main">
+<section class="legal-hero"><p class="kicker">Scorecard</p><h1>Contact</h1><p class="lede">Questions about Scorecard, billing, privacy or a report.</p><p class="mono muted">Last updated: 17 December 2026</p></section>
+<div class="legal-layout"><aside class="legal-toc"><p class="mono">On this page</p><a href="#send-a-message">Send a message</a><a href="/contact.html">Contact us</a></aside><section class="legal-body"><div class="legal-summary"><span class="mono">Before you write</span><p>Include the report link or purchase date where relevant. Never send passwords, API keys, card numbers or bank details.</p></div>
+<div class="contact-routes"><div><b>Billing or refund</b><span>Include purchase email and date. Paddle processes the payment.</span></div><div><b>Report help</b><span>Include the shareable report link and what looks wrong.</span></div><div><b>Privacy</b><span>Tell us which report or message your question is about.</span></div></div><div class="contact-card">
+<h2 id="send-a-message" style="margin-top:0">Send a message</h2>
+<p>Tell us what you need. For billing or refund questions, include the purchase email and date — never send card numbers, bank details, passwords or API keys.</p>
+<form id="contactForm" novalidate>
+<div class="form-grid">
+<label>Your name<input name="name" required autocomplete="name" placeholder="Your name"></label>
+<label>Your email<input name="email" type="email" required autocomplete="email" placeholder="you@agency.com"></label>
+</div>
+<label style="display:block;margin-top:22px">Topic
+<select name="topic"><option>General question</option><option>Billing / refund</option><option>Privacy</option><option>Report help</option><option>Paddle verification</option></select></label>
+<label style="display:block;margin-top:22px">Message<textarea name="message" required rows="7" placeholder="How can we help?" maxlength="4000" style="display:block;width:100%;margin-top:8px;padding:13px 14px;font:inherit;color:var(--ink);background:var(--paper);border:1px solid #b9b2a0;border-radius:2px"></textarea><span class="char-count" id="messageCount">0 / 4000</span></label>
+<div class="form-foot"><button class="btn primary" type="submit">Send message →</button><p id="contactStatus" role="status"></p></div>
+</form>
+</div>
+<p class="fine">Product: AI-Visibility Scorecard. Pilot price: $10 for the first month. Payments are processed by Paddle.</p>
+<script>
+const messageBox=document.querySelector('[name=message]');const messageCount=document.getElementById('messageCount');
+messageBox.addEventListener('input',()=>messageCount.textContent=`${messageBox.value.length} / 4000`);
+document.getElementById('contactForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const status = document.getElementById('contactStatus');
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  if (!data.name.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(data.email) || !data.message.trim()) {
+    status.textContent = 'Please complete name, a valid email and message.'; return;
+  }
+  status.textContent = 'Sending…';
+  try {
+    const res = await fetch('/api/contact', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'Could not send.');
+    e.target.reset();messageCount.textContent='0 / 4000';
+    status.textContent = 'Message received. Thank you — we will reply to your email.';
+  } catch (err) { status.textContent = err.message; }
+});
+</script>
+</section></div>
+</main>
+<footer><div><div class="foot-brand">SCORECARD<span class="brand-mark" aria-hidden="true"></span></div><p>White-label AI visibility reports for local agencies.</p></div>
+<nav class="foot-nav" aria-label="Footer"><a href="/">Home</a><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a><a href="/refund.html">Refunds</a><a href="/contact.html">Contact</a></nav>
+<div class="foot-note"><p class="mono muted">Sample-based estimates.<br>No ranking is promised.</p><a href="/#checker">Free checker ↑</a></div><div class="foot-word" aria-hidden="true">SCORECARD</div></footer>
+</body></html>

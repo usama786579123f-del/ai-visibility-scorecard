@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Scorecard Admin</title><link rel="stylesheet" href="/styles.css"></head>
+<body class="report-page"><main class="report-wrap">
+<article class="sheet result">
+<div class="sheet-head mono"><span>Scorecard admin</span><span class="stamp">Private</span></div>
+<h1>Owner overview</h1>
+<p class="fine">Enter the ADMIN_TOKEN you set in the hosting environment. It is kept only in this browser tab (session storage), never sent anywhere except this server.</p>
+<form id="adminForm" class="lead-form">
+<label>Admin token<input type="password" name="token" required autocomplete="current-password"></label>
+<button class="btn primary" type="submit">Load overview</button>
+<p class="fine" id="adminMsg" role="status"></p>
+</form>
+<div id="overview"></div>
+</article></main>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function load(token){
+ const r=await fetch('/api/admin/overview',{headers:{'x-admin-token':token}});
+ const b=await r.json();
+ if(!r.ok) throw new Error(b.error||'Failed');
+ sessionStorage.setItem('adminToken',token);
+ document.getElementById('overview').innerHTML=`
+ <div class="report-grid">
+  <div><span class="label mono">Reports</span><strong>${b.counts.reports}</strong></div>
+  <div><span class="label mono">Contacts</span><strong>${b.counts.contacts}</strong></div>
+  <div><span class="label mono">Email leads</span><strong>${b.counts.leads}</strong></div>
+ </div>
+ <p class="mono muted">Mode: ${esc(b.mode)} · Today: ${b.cap.count}/${b.dailyCap} live reports</p>
+ <h4 class="mono">Latest reports</h4>
+ <table class="ledger-table admin-table"><thead><tr><th>Business</th><th>City</th><th>Score</th><th>Date</th></tr></thead><tbody>
+ ${b.reports.map(r=>`<tr><td><a href="${esc(r.sharePath)}">${esc(r.business)}</a></td><td>${esc(r.city)}</td><td>${r.score===null?'Demo':r.score}</td><td>${esc(r.date.slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="4">No reports yet.</td></tr>'}
+ </tbody></table>
+ <h4 class="mono">Contact messages</h4>
+ ${b.contacts.map(c=>`<div class="admin-msg"><strong>${esc(c.name)}</strong> <span class="mono muted">${esc(c.email)} · ${esc(c.topic)} · ${esc(c.at.slice(0,10))}</span><p>${esc(c.message)}</p></div>`).join('')||'<p class="fine">No messages yet.</p>'}
+ <h4 class="mono">Email leads</h4>
+ ${b.leads.map(l=>`<p class="fine">${esc(l.email)} · ${esc(l.at.slice(0,10))}${l.reportId?` · <a href="/report/${esc(l.reportId)}">report</a>`:''}</p>`).join('')||'<p class="fine">No leads yet.</p>'}`;
+}
+document.getElementById('adminForm').addEventListener('submit',async e=>{e.preventDefault();
+ const msg=document.getElementById('adminMsg');msg.textContent='Loading…';
+ try{await load(new FormData(e.target).get('token'));msg.textContent='';}
+ catch(err){msg.textContent=err.message;}});
+const saved=sessionStorage.getItem('adminToken');
+if(saved) load(saved).catch(()=>sessionStorage.removeItem('adminToken'));
+</script></body></html>
