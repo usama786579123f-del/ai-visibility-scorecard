@@ -249,21 +249,33 @@ form?.addEventListener('submit', async e => {
       return;
     }
     track('pilot_checkout_open');
-    if (!paddleReady) {
-      Paddle.Environment.set(cfg.paddleEnv === 'production' ? 'production' : 'sandbox');
-      Paddle.Initialize({
-        token: cfg.paddleClientToken,
-        eventCallback: ev => {
-          if (ev.name === 'checkout.completed') {
-            track('pilot_checkout_completed');
-            btn.textContent = 'Pilot started ✓ Check your email';
-            btn.disabled = true;
+    /* Paddle account verification / approved-domain check pending ho to live
+       checkout khamoshi se fail ho sakta hai — error chhupana nahi, customer
+       ko saaf rasta dena hai taake sale haath se na jaye. */
+    const checkoutFailed = () => {
+      track('pilot_checkout_error');
+      alert('Checkout could not open just now. Please use the contact page and we will set up your $10 pilot manually — no charge until it is confirmed.');
+      location.href = '/contact.html';
+    };
+    try {
+      if (!paddleReady) {
+        Paddle.Environment.set(cfg.paddleEnv === 'production' ? 'production' : 'sandbox');
+        Paddle.Initialize({
+          token: cfg.paddleClientToken,
+          eventCallback: ev => {
+            if (ev.name === 'checkout.completed') {
+              track('pilot_checkout_completed');
+              btn.textContent = 'Pilot started ✓ Check your email';
+              btn.disabled = true;
+            } else if (ev.name === 'checkout.error') {
+              checkoutFailed();
+            }
           }
-        }
-      });
-      paddleReady = true;
-    }
-    Paddle.Checkout.open({ items: [{ priceId, quantity: 1 }] });
+        });
+        paddleReady = true;
+      }
+      Paddle.Checkout.open({ items: [{ priceId, quantity: 1 }] });
+    } catch { checkoutFailed(); }
   }));
 })();
 
