@@ -22,7 +22,7 @@ Browser: http://localhost:3000
 |---|---|
 | `PORT` | Server port, hosting khud de deti hai |
 | `GEMINI_API_KEY` | Owner khud Google AI Studio se banaye; code/chat mein kabhi nahi |
-| `GEMINI_MODEL` | Default `gemini-2.5-flash`; deploy se pehle official Google model page par current naam confirm karo |
+| `GEMINI_MODEL` | Default `gemini-3.5-flash-lite`; deploy se pehle official Google model page par current naam confirm karo |
 | `MAX_PROMPTS_PER_REPORT` | Zyada se zyada 10 |
 | `DAILY_REPORT_CAP` | Roz ki hard cap, API budget bachane ke liye |
 | `CACHE_TTL_HOURS` | Ek hi business/city/category dobara check na ho |
@@ -66,3 +66,9 @@ Browser: http://localhost:3000
 - Reports/contact/leads `data/db.json` mein save hote hain (restart par nahi kho te). Free hosting par disk aksar ephemeral hoti hai — paying customers aayein to persistent disk ya asal database lagao, `DATA_DIR` env se jagah badal sakte ho.
 - Competitor names saved AI answers se review karke client ko bhejo; app competitor/review data invent nahi karti.
 - Fake reviews, ranking guarantee aur spam outreach bilkul nahi.
+
+## Views counting — roz ke asal numbers
+- Built-in counter sirf **aggregate numbers** rakhta hai: homepage views, kul page views (home + terms/privacy/refund/contact), report page views, checker runs (cached समेत alag), reports created. Koi IP, user-agent, cookie ya pehchan save nahi hoti; mashhoor bots ginay nahi jate.
+- Din **Asia/Karachi (PKT)** se gina jata hai. Numbers kahan dikhte hain: `GET /api/health` ke `views` hisay mein (today + totals + last 14 days) aur `/admin` overview mein table ke saath. Roz subah/shaam update ke liye health wala `views.today` parho.
+- **Serverless hadd (imaandar):** Vercel par counter `/tmp` mein rehta hai, jo sirf garam function instance tak hai — cold start ya redeploy par numbers reset ho sakte hain. Ye numbers us instance ke asal numbers hain, hamesha ke kul nahi. Koi fake/backfill number kabhi mat dalo; counting jis din deploy hua, `since` wahi dikhayega.
+- **Pakkay numbers ka free rasta — Vercel Web Analytics:** Hobby (free) plan par 50,000 events/mahina shamil hain, 1 mahine ki reporting window, custom events Hobby par nahi (Dec 2026 ki maloomat; enable karne se pehle Vercel pricing page par dobara confirm karo). Tareeqa: Vercel dashboard → project **ai-visibility-scorecard** → **Analytics** tab → Web Analytics **Enable** karo, phir site mein `@vercel/analytics` ka script/component lagao aur redeploy karo. Ye owner/dashboard ka kaam hai, code mein abhi nahi lagaya taake bina enable kiye aadha setup na ho. Enable ho jaye to roz ke views Vercel dashboard se bhi milenge aur built-in counter checker/report numbers deta rahega.

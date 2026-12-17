@@ -25,7 +25,7 @@ catch (e) {
   catch (e2) { DB_WRITABLE = false; console.error('data dir not writable, running in-memory only', e2.message); }
 }
 const DB_FILE = path.join(DATA_DIR, 'db.json');
-let db = { reports: {}, contacts: [], leads: [], events: [], cap: { day: '', count: 0 } };
+let db = { reports: {}, contacts: [], leads: [], events: [], cap: { day: '', count: 0 }, stats: null };
 try { if (DB_WRITABLE && fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) }; } catch (e) { console.error('db load failed, starting fresh', e.message); }
 function save() {
   /* Synchronous on purpose: a serverless function may freeze right after the
@@ -39,6 +39,56 @@ function save() {
 }
 const cache = new Map();
 Object.values(db.reports).forEach(r => { if (r.cacheKey) cache.set(r.cacheKey, { at: +new Date(r.date), report: r }); });
+
+/* ---------- views counting (aggregate only, privacy-safe) ----------
+   Sirf kul numbers save hote hain: koi IP, user-agent, cookie ya pehchan
+   store nahi hoti. Din Pakistan time (Asia/Karachi) se gina jata hai taake
+   roz ki report Usama ke din se match kare.
+   Serverless hadd: Vercel par ye numbers /tmp mein rehte hain — cold start
+   ya redeploy par counter reset ho sakta hai. Is liye ye "is instance ke
+   asal numbers" hain, hamesha ke kul nahi. Pakkay numbers ke liye Vercel
+   Web Analytics (Hobby free) dashboard se enable karo, README dekho. */
+const STAT_FIELDS = ['homeViews', 'pageViews', 'reportViews', 'checkerRuns', 'checkerCached', 'reportsCreated'];
+function emptyStats() {
+  const totals = {}; STAT_FIELDS.forEach(f => totals[f] = 0);
+  return { since: new Date().toISOString(), totals, days: {} };
+}
+if (!db.stats || typeof db.stats !== 'object') db.stats = emptyStats();
+db.stats.totals = { ...emptyStats().totals, ...(db.stats.totals || {}) };
+db.stats.days = db.stats.days || {};
+const pktDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+function bump(field) {
+  const day = pktDay();
+  if (!db.stats.days[day]) { db.stats.days[day] = {}; STAT_FIELDS.forEach(f => db.stats.days[day][f] = 0); }
+  db.stats.days[day][field]++; db.stats.totals[field]++;
+  const keys = Object.keys(db.stats.days).sort();
+  while (keys.length > 90) delete db.stats.days[keys.shift()];
+  save();
+}
+const BOT_UA = /bot|crawl|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegram|discord|slackbot|headless|lighthouse|pingdom|uptimerobot|curl|wget|python-requests/i;
+function countPageView(req, res, next) {
+  if (req.method === 'GET' && !BOT_UA.test(req.get('user-agent') || '')) {
+    if (req.path === '/' || req.path === '/index.html') { bump('homeViews'); bump('pageViews'); }
+    else if (/^\/(terms|privacy|refund|contact)\.html$/.test(req.path)) bump('pageViews');
+  }
+  next();
+}
+function statsSummary() {
+  const today = pktDay();
+  const days = Object.keys(db.stats.days).sort().slice(-14)
+    .map(d => ({ date: d, ...db.stats.days[d] }));
+  return {
+    since: db.stats.since, timezone: 'Asia/Karachi',
+    storage: DB_WRITABLE ? (IS_SERVERLESS ? 'tmp' : 'disk') : 'memory',
+    note: IS_SERVERLESS
+      ? 'Counts live in /tmp on Vercel and can reset on cold start/redeploy. Enable free Vercel Web Analytics for durable numbers.'
+      : 'Counts persist in data/db.json.',
+    totals: db.stats.totals,
+    today: { date: today, ...(db.stats.days[today] || Object.fromEntries(STAT_FIELDS.map(f => [f, 0]))) },
+    last14Days: days
+  };
+}
+app.use(countPageView);
 
 /* ---------- security headers ---------- */
 app.use((req, res, next) => {
@@ -143,7 +193,7 @@ app.get('/api/health', (req, res) => res.json({
   ok: true, mode: process.env.GEMINI_API_KEY ? 'gemini' : 'demo',
   paddleConfigured: Boolean(process.env.PADDLE_CLIENT_TOKEN && process.env.PADDLE_PRICE_PILOT),
   storage: DB_WRITABLE ? (IS_SERVERLESS ? 'tmp' : 'disk') : 'memory',
-  reports: Object.keys(db.reports).length, uptime: Math.round(process.uptime())
+  reports: Object.keys(db.reports).length, uptime: Math.round(process.uptime()), views: statsSummary()
 }));
 app.get('/api/config', (req, res) => res.json({
   paddleClientToken: process.env.PADDLE_CLIENT_TOKEN || '',
@@ -198,7 +248,7 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
 
   const cacheKey = escKey(`${business}|${city}|${category}`);
   const cached = cache.get(cacheKey);
-  if (cached && Date.now() - cached.at < CACHE_TTL) return res.json({ ...cached.report, cached: true });
+  if (cached && Date.now() - cached.at < CACHE_TTL) { bump('checkerRuns'); bump('checkerCached'); return res.json({ ...cached.report, cached: true }); }
 
   const today = new Date().toISOString().slice(0, 10);
   if (db.cap.day !== today) db.cap = { day: today, count: 0 };
@@ -241,6 +291,7 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
   report.sharePath = `/report/${report.id}`;
   report.cacheKey = cacheKey;
   report.disclaimer = 'Sample-based estimate only. AI answers vary by time, place and wording, and an API answer is not a copy of what every consumer sees in an AI app. No ranking is promised.';
+  bump('checkerRuns'); bump('reportsCreated');
   db.reports[report.id] = report;
   cache.set(cacheKey, { at: Date.now(), report });
   save();
@@ -251,6 +302,7 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
 app.get('/report/:id', (req, res) => {
   const r = db.reports[req.params.id];
   if (!r) return res.status(404).sendFile(path.join(__dirname, 'public', '404.html'));
+  if (!BOT_UA.test(req.get('user-agent') || '')) bump('reportViews');
   const date = new Date(r.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   const score = r.score === null ? 'Demo' : `${r.score}<small>/100</small>`;
   const mentions = r.mentions === null ? 'Not checked — demo/manual mode' : `Named in ${r.mentions} of ${r.prompts.length} sample answers`;
@@ -317,6 +369,7 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
   res.json({
     counts: { reports: reports.length, contacts: db.contacts.length, leads: db.leads.length, events: db.events.length },
     mode: process.env.GEMINI_API_KEY ? 'gemini' : 'demo',
+    views: statsSummary(),
     cap: db.cap, dailyCap: DAILY_CAP,
     reports: reports.slice(0, 100).map(r => ({ id: r.id, business: r.business, city: r.city, category: r.category, score: r.score, mode: r.mode, date: r.date, sharePath: r.sharePath })),
     contacts: db.contacts.slice(-100).reverse(),
