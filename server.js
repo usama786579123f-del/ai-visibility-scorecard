@@ -104,7 +104,7 @@ function fixList(found, total, reviewGap) {
 
 /* ---------- Gemini with retry + timeout ---------- */
 async function askGemini(prompt, attempt = 0) {
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
@@ -228,7 +228,7 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
       const needle = escKey(business);
       const mentions = answers.filter(a => escKey(a.answer).includes(needle)).length;
       report = {
-        mode: 'gemini', engine: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        mode: 'gemini', engine: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
         score: Math.round((mentions / prompts.length) * 100), business, city, category,
         agencyName, agencyColor, prompts, mentions, answers, competitors: [], ownReviews, competitorReviews, reviewGap,
         fixes: fixList(mentions, prompts.length, reviewGap),
