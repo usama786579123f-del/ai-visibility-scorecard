@@ -43,13 +43,13 @@ Browser: http://localhost:3000
 4. Client token aur dono price IDs hosting env vars mein dalo.
 5. Pehle `PADDLE_ENV=sandbox` par test checkout karo, phir production.
 
-## Free hosting deploy (Render/Railway jaisi Node hosting)
+## Free hosting deploy (Vercel — card nahi mangta)
 1. Code GitHub par push karo (`.env` gitignore mein hai, key push nahi hogi).
-2. Hosting par new Web Service banao, repo connect karo.
-3. Build command: `npm install` · Start command: `npm start`
-4. Env vars hosting dashboard mein dalo.
-5. Deploy ke baad `/api/health` kholo: `mode` demo ya gemini dikhayega.
-6. Domain abhi mat khareedo; free subdomain chalega. Domain pehli kamai se.
+2. Vercel par GitHub se login karke repo import karo. Framework preset: **Other**. Build/start command khali rakho — `vercel.json` sab requests `server.js` (Express app) par bhejta hai aur `public/` static files saath include karta hai.
+3. Env vars Vercel dashboard (Project → Settings → Environment Variables) mein dalo: `GEMINI_API_KEY`, `PADDLE_CLIENT_TOKEN`, `PADDLE_ENV`, `PADDLE_PRICE_PILOT`, `ADMIN_TOKEN`, `SITE_URL` (live URL). Key sirf wahan, chat/code mein kabhi nahi.
+4. Deploy ke baad `/api/health` kholo: `mode` demo ya gemini, `storage` tmp dikhayega.
+5. Domain abhi mat khareedo; free `*.vercel.app` subdomain chalega. Domain pehli kamai se.
+6. Serverless hadd: reports/contacts `/tmp` mein save hote hain, jo sirf garam function instance tak rehta hai — cold start/redeploy par purani reports ja sakti hain. Paying customers aayein to asal database (masalan free Postgres) lagao. Gemini calls 5-5 ke batch mein jati hain taake function time limit mein rahe.
 
 ## API
 - `GET /api/health` · `GET /api/config` — sirf public config (Paddle token/price, analytics ID)

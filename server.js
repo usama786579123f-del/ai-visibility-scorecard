@@ -10,22 +10,32 @@ const PORT = process.env.PORT || 3000;
 const MAX_PROMPTS = Math.min(10, Math.max(1, parseInt(process.env.MAX_PROMPTS_PER_REPORT || '10', 10)));
 const DAILY_CAP = Math.max(1, parseInt(process.env.DAILY_REPORT_CAP || '30', 10));
 const CACHE_TTL = Math.max(1, parseInt(process.env.CACHE_TTL_HOURS || '24', 10)) * 3600 * 1000;
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+/* Serverless (Vercel) filesystem is read-only except /tmp, so default there.
+   /tmp survives only while the function instance stays warm — paying
+   customers aayein to asal database lagana hoga. */
+let DATA_DIR = process.env.DATA_DIR || (IS_SERVERLESS ? '/tmp/scorecard-data' : path.join(__dirname, 'data'));
 const SITE_URL = (process.env.SITE_URL || '').replace(/\/$/, '');
 
 /* ---------- persistent store (JSON file, atomic writes) ---------- */
-fs.mkdirSync(DATA_DIR, { recursive: true });
+let DB_WRITABLE = true;
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); }
+catch (e) {
+  try { DATA_DIR = '/tmp/scorecard-data'; fs.mkdirSync(DATA_DIR, { recursive: true }); }
+  catch (e2) { DB_WRITABLE = false; console.error('data dir not writable, running in-memory only', e2.message); }
+}
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 let db = { reports: {}, contacts: [], leads: [], events: [], cap: { day: '', count: 0 } };
-try { if (fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) }; } catch (e) { console.error('db load failed, starting fresh', e.message); }
-let saveTimer = null;
+try { if (DB_WRITABLE && fs.existsSync(DB_FILE)) db = { ...db, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) }; } catch (e) { console.error('db load failed, starting fresh', e.message); }
 function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
+  /* Synchronous on purpose: a serverless function may freeze right after the
+     response, so a debounced write could never run. File is small. */
+  if (!DB_WRITABLE) return;
+  try {
     const tmp = DB_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(db));
     fs.renameSync(tmp, DB_FILE);
-  }, 150);
+  } catch (e) { console.error('db save failed', e.message); }
 }
 const cache = new Map();
 Object.values(db.reports).forEach(r => { if (r.cacheKey) cache.set(r.cacheKey, { at: +new Date(r.date), report: r }); });
@@ -132,6 +142,7 @@ app.get('/sitemap.xml', (req, res) => {
 app.get('/api/health', (req, res) => res.json({
   ok: true, mode: process.env.GEMINI_API_KEY ? 'gemini' : 'demo',
   paddleConfigured: Boolean(process.env.PADDLE_CLIENT_TOKEN && process.env.PADDLE_PRICE_PILOT),
+  storage: DB_WRITABLE ? (IS_SERVERLESS ? 'tmp' : 'disk') : 'memory',
   reports: Object.keys(db.reports).length, uptime: Math.round(process.uptime())
 }));
 app.get('/api/config', (req, res) => res.json({
@@ -207,8 +218,13 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
   } else {
     try {
       db.cap.count++; save();
+      /* Batches of 5: sequential calls risk the serverless time limit,
+         all-at-once risks free-tier rate limits (retry handles 429s). */
       const answers = [];
-      for (const prompt of prompts) answers.push({ prompt, answer: await askGemini(prompt) });
+      for (let i = 0; i < prompts.length; i += 5) {
+        const batch = prompts.slice(i, i + 5);
+        answers.push(...await Promise.all(batch.map(async prompt => ({ prompt, answer: await askGemini(prompt) }))));
+      }
       const needle = escKey(business);
       const mentions = answers.filter(a => escKey(a.answer).includes(needle)).length;
       report = {
