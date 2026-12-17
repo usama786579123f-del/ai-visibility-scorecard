@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const zlib = require('zlib');
 
 const app = express();
 app.disable('x-powered-by');
@@ -152,6 +153,91 @@ function fixList(found, total, reviewGap) {
   return fixes;
 }
 
+
+/* ---------- durable report links (no database needed) ----------
+   Vercel /tmp reset ho jata hai, is liye report ka asal data link ke andar
+   compressed encode hota hai (?d=...). Link khud hi record hai — server
+   restart/redeploy ke baad bhi khulta hai, koi card/account nahi chahiye.
+   REPORT_SECRET env set ho to link HMAC-signed hota hai (score badla nahi
+   ja sakta); set na ho to link phir bhi chalta hai, bas sign nahi hota. */
+function encodeReport(r) {
+  const slim = {
+    v: 1, id: r.id, mode: r.mode, engine: r.engine || '', score: r.score,
+    business: r.business, city: r.city, category: r.category,
+    agencyName: r.agencyName, agencyColor: r.agencyColor,
+    prompts: r.prompts, mentions: r.mentions,
+    named: r.answers ? r.answers.map(a => a.named ? 1 : 0) : null,
+    ownReviews: r.ownReviews, competitorReviews: r.competitorReviews,
+    reviewGap: r.reviewGap, fixes: r.fixes, note: r.note,
+    date: r.date, disclaimer: r.disclaimer
+  };
+  const data = zlib.deflateSync(Buffer.from(JSON.stringify(slim), 'utf8'), { level: 9 }).toString('base64url');
+  const secret = process.env.REPORT_SECRET || '';
+  if (!secret) return data;
+  const sig = crypto.createHmac('sha256', secret).update(data).digest('base64url').slice(0, 22);
+  return data + '.' + sig;
+}
+function decodeReport(token) {
+  try {
+    if (!token || token.length > 8000) return null;
+    const [data, sig] = String(token).split('.');
+    const secret = process.env.REPORT_SECRET || '';
+    if (secret) {
+      const expect = crypto.createHmac('sha256', secret).update(data).digest('base64url').slice(0, 22);
+      if (!sig || sig.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+    }
+    const r = JSON.parse(zlib.inflateSync(Buffer.from(data, 'base64url')).toString('utf8'));
+    if (!r || r.v !== 1 || !r.business || !Array.isArray(r.prompts)) return null;
+    r.answers = Array.isArray(r.named)
+      ? r.prompts.map((prompt, i) => ({ prompt, answer: '', named: Boolean(r.named[i]) }))
+      : null;
+    r.sharePath = `/report/${r.id}?d=${token}`;
+    return r;
+  } catch { return null; }
+}
+function sharePathFor(r) { return `/report/${r.id}?d=${encodeReport(r)}`; }
+
+/* 17 Dec 2026 ko agencies ko bheji gayi 10 reports: un ke links /tmp reset
+   se 404 ho gaye thay. Asal score/mentions outreach log se yahan seed hain
+   taake wahi purane links redeploy ke baad phir khul jayein. Per-prompt
+   detail sirf 0/10 walon ki pakki hai (sab No); 4/10 wali mein per-prompt
+   nishan asal run se mehfooz nahi raha, is liye wahan jhoot nahi likha. */
+const SEED_REPORTS = [
+  ['07f3a9de79b7','Thomas Town Digital','J&E Electric','Rock Hill, SC','electrician',0,0],
+  ['6da022aeff1f','Footbridge Media','Four Seasons Plumbing','Asheville, NC','plumber',40,4],
+  ['7ee50ed60f35','beMarketing',"Frank's AC",'Saint Cloud, FL','HVAC',0,0],
+  ['225a63894444','Lemonade Stand','Excel Plumbing & Heating','Mountain Iron, MN','plumbing and heating',0,0],
+  ['4c65c2b1bc4c','Clicks Geek','A.J. Dembrosky Co.','Perkasie, PA','plumbing and heating',0,0],
+  ['57b277eb21f4','Unavoidable Marketing','Mr Reactive','Leeds','boiler and heating',0,0],
+  ['43c3364c41a0','One Base Media','BDS Drainage','London','drainage',0,0],
+  ['bb88a4aed132','Trade Pixels','Simply PVC','Huddersfield','windows and doors',0,0],
+  ['91844a650984','SoNick Marketing','E Williams Landscapes','Southampton','landscaping',0,0],
+  ['dd9709145b92','Imadoer','C A Waters Heating & Cooling','Rickmansworth','plumbing and heating',0,0]
+];
+for (const [id, agencyName, business, city, category, score, mentions] of SEED_REPORTS) {
+  if (db.reports[id]) continue;
+  const prompts = buildPrompts(category, city);
+  db.reports[id] = {
+    id, mode: 'gemini', engine: 'gemini-3.5-flash-lite', score, mentions,
+    business, city, category, agencyName, agencyColor: '#c2410c', prompts,
+    answers: mentions === 0 ? prompts.map(prompt => ({ prompt, answer: '', named: false })) : null,
+    competitors: [], ownReviews: null, competitorReviews: null, reviewGap: null,
+    fixes: fixList(mentions, prompts.length, null),
+    note: mentions === 0
+      ? 'This business was not named in any of the 10 sample answers on the original run.'
+      : 'Named in 4 of 10 sample answers on the original run. Per-prompt detail from that run was not retained, so no per-prompt verdict is shown rather than inventing one.',
+    date: '2026-12-17T07:00:00.000Z',
+    disclaimer: 'Sample-based estimate only. AI answers vary by time, place and wording, and an API answer is not a copy of what every consumer sees in an AI app. No ranking is promised.',
+    seeded: true
+  };
+  db.reports[id].sharePath = sharePathFor(db.reports[id]);
+}
+function findReport(id, token) {
+  /* Signed link badla gaya ho to db mein hone par bhi nahi khulna chahiye. */
+  if (token && process.env.REPORT_SECRET && !decodeReport(token)) return null;
+  return db.reports[id] || decodeReport(token);
+}
+
 /* ---------- Gemini with retry + timeout ---------- */
 async function askGemini(prompt, attempt = 0) {
   const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -202,7 +288,7 @@ app.get('/api/config', (req, res) => res.json({
   analyticsId: process.env.ANALYTICS_ID || ''
 }));
 app.get('/api/report/:id', (req, res) => {
-  const report = db.reports[req.params.id];
+  const report = findReport(req.params.id, req.query.d);
   if (!report) return res.status(404).json({ error: 'Report not found.' });
   res.json(report);
 });
@@ -248,7 +334,7 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
 
   const cacheKey = escKey(`${business}|${city}|${category}`);
   const cached = cache.get(cacheKey);
-  if (cached && Date.now() - cached.at < CACHE_TTL) { bump('checkerRuns'); bump('checkerCached'); return res.json({ ...cached.report, cached: true }); }
+  if (cached && Date.now() - cached.at < CACHE_TTL) { bump('checkerRuns'); bump('checkerCached'); return res.json({ ...cached.report, sharePath: sharePathFor(cached.report), cached: true }); }
 
   const today = new Date().toISOString().slice(0, 10);
   if (db.cap.day !== today) db.cap = { day: today, count: 0 };
@@ -276,7 +362,8 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
         answers.push(...await Promise.all(batch.map(async prompt => ({ prompt, answer: await askGemini(prompt) }))));
       }
       const needle = escKey(business);
-      const mentions = answers.filter(a => escKey(a.answer).includes(needle)).length;
+      answers.forEach(a => { a.named = escKey(a.answer).includes(needle); });
+      const mentions = answers.filter(a => a.named).length;
       report = {
         mode: 'gemini', engine: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
         score: Math.round((mentions / prompts.length) * 100), business, city, category,
@@ -288,7 +375,7 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
   }
   report.id = crypto.randomBytes(6).toString('hex');
   report.date = new Date().toISOString();
-  report.sharePath = `/report/${report.id}`;
+  report.sharePath = sharePathFor(report);
   report.cacheKey = cacheKey;
   report.disclaimer = 'Sample-based estimate only. AI answers vary by time, place and wording, and an API answer is not a copy of what every consumer sees in an AI app. No ranking is promised.';
   bump('checkerRuns'); bump('reportsCreated');
@@ -300,7 +387,7 @@ app.post('/api/scorecard', rateLimit(30, 3600000), async (req, res) => {
 
 /* ---------- shareable report page (server-rendered, print/PDF friendly) ---------- */
 app.get('/report/:id', (req, res) => {
-  const r = db.reports[req.params.id];
+  const r = findReport(req.params.id, req.query.d);
   if (!r) return res.status(404).sendFile(path.join(__dirname, 'public', '404.html'));
   if (!BOT_UA.test(req.get('user-agent') || '')) bump('reportViews');
   const date = new Date(r.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -309,8 +396,8 @@ app.get('/report/:id', (req, res) => {
   const reviews = r.ownReviews === null ? 'Review counts not entered'
     : `${r.ownReviews} reviews${r.competitorReviews !== null ? ` vs ${r.competitorReviews} for the top competitor (gap ${r.reviewGap})` : ''}`;
   const promptRows = (r.answers && r.answers.length)
-    ? r.answers.map(a => `<tr><td>${escHtml(a.prompt)}</td><td><span class="verdict ${a.answer.toLowerCase().includes(r.business.toLowerCase()) ? 'yes' : 'no'}">${a.answer.toLowerCase().includes(r.business.toLowerCase()) ? 'Yes' : 'No'}</span></td></tr>`).join('')
-    : r.prompts.map(p => `<tr><td>${escHtml(p)}</td><td><span class="verdict no">Not checked</span></td></tr>`).join('');
+    ? r.answers.map(a => { const named = a.named !== undefined ? a.named : escKey(a.answer).includes(escKey(r.business)); return `<tr><td>${escHtml(a.prompt)}</td><td><span class="verdict ${named ? 'yes' : 'no'}">${named ? 'Yes' : 'No'}</span></td></tr>`; }).join('')
+    : r.prompts.map(p => `<tr><td>${escHtml(p)}</td><td><span class="verdict no">${r.mentions === null ? 'Not checked' : 'See note above'}</span></td></tr>`).join('');
   const base = SITE_URL || `${req.protocol}://${req.get('host')}`;
   res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
