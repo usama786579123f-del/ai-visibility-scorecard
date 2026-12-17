@@ -27,6 +27,19 @@ async function load(token){
   <div><span class="label mono">Email leads</span><strong>${b.counts.leads}</strong></div>
  </div>
  <p class="mono muted">Mode: ${esc(b.mode)} · Today: ${b.cap.count}/${b.dailyCap} live reports</p>
+ <h4 class="mono">Views (aggregate only, no personal data)</h4>
+ <div class="report-grid">
+  <div><span class="label mono">Home views today</span><strong>${b.views.today.homeViews}</strong></div>
+  <div><span class="label mono">Home views total</span><strong>${b.views.totals.homeViews}</strong></div>
+  <div><span class="label mono">Page views total</span><strong>${b.views.totals.pageViews}</strong></div>
+  <div><span class="label mono">Checker runs today</span><strong>${b.views.today.checkerRuns}</strong></div>
+  <div><span class="label mono">Checker runs total</span><strong>${b.views.totals.checkerRuns}</strong></div>
+  <div><span class="label mono">Report views total</span><strong>${b.views.totals.reportViews}</strong></div>
+ </div>
+ <p class="fine">Counting since ${esc(b.views.since.slice(0,10))} · day = Asia/Karachi · storage: ${esc(b.views.storage)}. ${esc(b.views.note)}</p>
+ <table class="ledger-table admin-table"><thead><tr><th>Date (PKT)</th><th>Home</th><th>Pages</th><th>Checker</th><th>Reports made</th><th>Report views</th></tr></thead><tbody>
+ ${b.views.last14Days.slice().reverse().map(d=>`<tr><td>${esc(d.date)}</td><td>${d.homeViews}</td><td>${d.pageViews}</td><td>${d.checkerRuns}</td><td>${d.reportsCreated}</td><td>${d.reportViews}</td></tr>`).join('')||'<tr><td colspan="6">No views counted yet.</td></tr>'}
+ </tbody></table>
  <h4 class="mono">Latest reports</h4>
  <table class="ledger-table admin-table"><thead><tr><th>Business</th><th>City</th><th>Score</th><th>Date</th></tr></thead><tbody>
  ${b.reports.map(r=>`<tr><td><a href="${esc(r.sharePath)}">${esc(r.business)}</a></td><td>${esc(r.city)}</td><td>${r.score===null?'Demo':r.score}</td><td>${esc(r.date.slice(0,10))}</td></tr>`).join('')||'<tr><td colspan="4">No reports yet.</td></tr>'}
