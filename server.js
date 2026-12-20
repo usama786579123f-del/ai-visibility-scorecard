@@ -439,7 +439,7 @@ document.getElementById('leadForm').addEventListener('submit',async e=>{e.preven
  const email=new FormData(e.target).get('email');
  const r=await fetch('/api/lead',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,reportId:'${r.id}'})});
  const b=await r.json();document.getElementById('leadMsg').textContent=r.ok?b.message:(b.error||'Something went wrong.');});
-</script></body></html>`);
+</script><script defer src="/_vercel/insights/script.js"></script></body></html>`);
 });
 
 /* ---------- admin (token via ADMIN_TOKEN env; header or ?token=) ---------- */
